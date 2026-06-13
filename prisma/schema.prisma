@@ -1,0 +1,24 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite" // easily swappable to "postgresql" for cloud deployment
+  url      = env("DATABASE_URL")
+}
+
+model PromptHistory {
+  id               String   @id @default(uuid())
+  concept          String
+  script           String
+  veoPrompt        String
+  success          Boolean
+  overallScore     Float
+  adherenceScore   Float
+  visualScore      Float
+  feedback         String?
+  createdAt        DateTime @default(now())
+}
