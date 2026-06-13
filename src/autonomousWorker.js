@@ -1,35 +1,40 @@
 import cron from 'node-cron';
+import { EventEmitter } from 'events';
 import { prisma } from './services/db.js';
-import { mockGemini } from './services/gemini.js';
-import { mockVeo } from './services/veo.js';
-import { mockVision } from './services/vision.js';
+import { geminiService } from './services/gemini.js';
+import { veoService } from './services/veo.js';
+import { visionService } from './services/vision.js';
 
-// List of random concepts for the autonomous agent to draw from
+export const workerEmitter = new EventEmitter();
+
+function logEmit(message) {
+    console.log(message);
+    workerEmitter.emit('log', message);
+}
+
 const CONCEPTS = [
-    "A cyberpunk city in the rain",
-    "A deep sea exploration vehicle finding an ancient ruin",
-    "A cinematic timelapse of a desert blooming",
-    "A medieval castle siege at dawn"
+    "A cyberpunk city in the rain, neon reflections",
+    "A deep sea exploration vehicle finding an ancient glowing ruin",
+    "A cinematic timelapse of a desert blooming with alien flora",
+    "A medieval castle siege at dawn, fog rolling in"
 ];
 
 async function runAutonomousPipeline() {
-    console.log("------------------------------------------------");
-    console.log("[WORKER] Initiating Autonomous Generation Cycle...");
+    logEmit("------------------------------------------------");
+    logEmit("[WORKER] Initiating Autonomous Generation Cycle...");
     
-    // 1. Pick a random concept
     const concept = CONCEPTS[Math.floor(Math.random() * CONCEPTS.length)];
     
     try {
-        let sceneDef = await mockGemini.generateScript(concept);
+        let sceneDef = await geminiService.generateScript(concept, logEmit);
         let videoPassed = false;
         let attemptNumber = 1;
 
         while (!videoPassed) {
-            console.log(`[WORKER] Attempt ${attemptNumber}...`);
-            const videoUrl = await mockVeo.generateVideo(sceneDef.visualPrompt);
-            const critique = await mockVision.critiqueVideo(sceneDef, videoUrl, attemptNumber);
+            logEmit(`[WORKER] Generation Attempt ${attemptNumber}...`);
+            const videoUrl = await veoService.generateVideo(sceneDef.visualPrompt, logEmit);
+            const critique = await visionService.critiqueVideo(sceneDef, videoUrl, attemptNumber, logEmit);
 
-            // SAVE TO REINFORCEMENT DATABASE
             try {
                 await prisma.promptHistory.create({
                     data: {
@@ -43,31 +48,30 @@ async function runAutonomousPipeline() {
                         feedback: critique.qualitativeFeedback
                     }
                 });
-                console.log(`[DB] Logged generation data for self-reinforcement.`);
-            } catch(e) {
-                // Fails gracefully in local context without running Prisma
-            }
+                logEmit(`[DB] Logged generation data for self-reinforcement.`);
+            } catch(e) {}
 
             if (critique.passed) {
-                console.log("[WORKER] Video passed QA! Assembly complete.");
+                logEmit("[WORKER] Video passed QA! Assembly complete.");
+                workerEmitter.emit('pipeline_complete', { videoUrl, script: sceneDef.narrativeText, concept });
                 videoPassed = true;
             } else {
-                console.log("[WORKER] Video failed QA. Feeding back into Director...");
-                sceneDef = await mockGemini.refinePrompt(sceneDef, critique);
+                logEmit("[WORKER] Video failed QA. Feeding back into Director...");
+                sceneDef = await geminiService.refinePrompt(sceneDef, critique, logEmit);
                 attemptNumber++;
             }
         }
-        console.log("[WORKER] Cycle finished successfully.");
+        logEmit("[WORKER] Cycle finished successfully.");
     } catch (error) {
-        console.error("[WORKER ERROR]", error);
+        logEmit(`[WORKER ERROR] ${error.message}`);
     }
 }
 
-// Schedule the cron job to run every hour
-cron.schedule('0 * * * *', () => {
+cron.schedule('*/5 * * * *', () => {
     runAutonomousPipeline();
 });
 
-console.log("Autonomous Cloud Worker Initialized.");
-console.log("In production, this runs every hour via node-cron.");
-runAutonomousPipeline(); // Run once on startup for demonstration
+logEmit("[SYS] Autonomous Cloud Worker Initialized.");
+logEmit("[SYS] Node-cron scheduled to run continuously.");
+
+export const manualTrigger = () => runAutonomousPipeline();
